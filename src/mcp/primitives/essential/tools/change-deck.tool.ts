@@ -4,6 +4,10 @@ import { McpController, Tool } from "@rekog/mcp-nest";
 import { z } from "zod";
 import { AnkiConnectClient } from "@/mcp/clients/anki-connect.client";
 import { createErrorResponse } from "@/mcp/utils/anki.utils";
+import {
+  DECK_NAME_RULES_DOC,
+  MAX_DECK_DEPTH,
+} from "@/mcp/utils/deck-name.utils";
 import { changeDeck } from "./deckActions/actions/changeDeck.action";
 
 @McpController()
@@ -15,10 +19,15 @@ export class ChangeDeckTool {
   @Tool({
     name: "changeDeck",
     description:
-      "Move cards to a different deck. Target deck will be created if it doesn't exist.",
+      "Move cards to a different deck, creating the deck (and any missing parent " +
+      `decks) if needed. ${DECK_NAME_RULES_DOC}`,
     parameters: z.object({
       cards: z.array(z.number()).describe("Array of card IDs to move"),
-      deck: z.string().describe("Target deck name"),
+      deck: z
+        .string()
+        .describe(
+          `Target deck name ("::" for nested, e.g. "Spanish::Verbs"; a new deck can have at most ${MAX_DECK_DEPTH} levels)`,
+        ),
     }),
     outputSchema: z.object({
       success: z.boolean(),
@@ -43,10 +52,6 @@ export class ChangeDeckTool {
       if (!params.cards || params.cards.length === 0) {
         throw new Error("cards array is required for changeDeck action");
       }
-      if (!params.deck) {
-        throw new Error("deck name is required for changeDeck action");
-      }
-
       const result = await changeDeck(
         { cards: params.cards, deck: params.deck },
         this.ankiClient,

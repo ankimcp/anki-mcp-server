@@ -86,11 +86,57 @@ describe("E2E: MCP Tools (HTTP Streamable)", () => {
     });
 
     it("should create a nested deck (3 levels) via createDeck", () => {
-      const deckName = `HTTP::Deep${uniqueId()}::Child`;
+      const middle = `HTTP::Deep${uniqueId()}`;
+      const deckName = `${middle}::Child`;
       const result = callTool("createDeck", { deckName: deckName });
       expect(result.created).toBe(true);
-      expect(result.childDeck).toBe("Child");
+      expect(result.deckName).toBe(deckName);
+      expect(result.decks).toEqual(["HTTP", middle, deckName]);
+      expect(result.depth).toBe(3);
+      expect(result.createdParentDecks).toContain(middle);
+      expect(result).not.toHaveProperty("childDeck");
       expect((result.deckId as number) > 0).toBe(true);
+    });
+
+    it("should reject a new deck deeper than 10 levels via createDeck", () => {
+      const root = `HTTP_Depth${uniqueId()}`;
+      const levels = Array.from({ length: 10 }, (_, i) => `L${i + 2}`);
+      const deckName = [root, ...levels].join("::");
+      const result = callTool("createDeck", { deckName: deckName });
+      expect(result.success).toBe(false);
+      expect(result.error).toBe(
+        "Deck name has 11 levels; a new deck can have at most 10",
+      );
+      const listed = callTool("listDecks");
+      expect(listed.success).toBe(true);
+      expect(Array.isArray(listed.decks)).toBe(true);
+      expect(JSON.stringify(listed.decks)).not.toContain(root);
+    });
+
+    it("should reject an empty level via createDeck", () => {
+      const root = `HTTP_Empty${uniqueId()}`;
+      const result = callTool("createDeck", { deckName: `${root}::::Verbs` });
+      expect(result.success).toBe(false);
+      expect(result.error).toBe("Deck name level 2 of 3 is empty");
+      const listed = callTool("listDecks");
+      expect(listed.success).toBe(true);
+      expect(Array.isArray(listed.decks)).toBe(true);
+      expect(JSON.stringify(listed.decks)).not.toContain(root);
+    });
+
+    it("should reject an empty level in the target via changeDeck", () => {
+      const root = `HTTP_MoveEmpty${uniqueId()}`;
+      // The name is rejected before any card lookup, so no real card is needed.
+      const result = callTool("changeDeck", {
+        cards: [1],
+        deck: `${root}::::Bad`,
+      });
+      expect(result.success).toBe(false);
+      expect(result.error).toBe("Deck name level 2 of 3 is empty");
+      const listed = callTool("listDecks");
+      expect(listed.success).toBe(true);
+      expect(Array.isArray(listed.decks)).toBe(true);
+      expect(JSON.stringify(listed.decks)).not.toContain(root);
     });
 
     it("should return existing deck ID when creating duplicate via createDeck", () => {

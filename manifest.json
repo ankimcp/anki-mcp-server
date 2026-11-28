@@ -205,11 +205,11 @@
     },
     {
       "name": "createDeck",
-      "description": "Create a new empty Anki deck. Supports nested decks at any depth (e.g., \"Japanese::JLPT::N5\")"
+      "description": "Create a new empty Anki deck, along with any missing parent decks (e.g., \"Japanese::JLPT::N5\"). A new deck can have at most 10 levels; an existing deck of any depth is reused"
     },
     {
       "name": "changeDeck",
-      "description": "Move cards to a different deck. Target deck will be created if it doesn't exist"
+      "description": "Move cards to a different deck. Target deck will be created if it doesn't exist (at most 10 levels for a new deck)"
     },
     {
       "name": "retrieveMediaFile",
