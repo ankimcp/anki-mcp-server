@@ -103,6 +103,7 @@ describe("Config Schema", () => {
             "https://127.0.0.1:*",
           ],
           readOnly: false,
+          disabledTools: [],
           ankiConnect: {
             url: "http://localhost:8765",
             apiVersion: 6,
@@ -241,6 +242,41 @@ describe("Config Schema", () => {
       it("should treat undefined as false", () => {
         const config = configSchema.parse({ ...base, readOnly: undefined });
         expect(config.readOnly).toBe(false);
+      });
+    });
+
+    describe("disabledTools config", () => {
+      const base = { ankiConnect: {}, auth: {}, tunnel: {} };
+
+      it("should default to an empty list when not set", () => {
+        const config = configSchema.parse(base);
+        expect(config.disabledTools).toEqual([]);
+      });
+
+      it("should treat an empty or blank string as an empty list", () => {
+        expect(
+          configSchema.parse({ ...base, disabledTools: "" }).disabledTools,
+        ).toEqual([]);
+        expect(
+          configSchema.parse({ ...base, disabledTools: "  " }).disabledTools,
+        ).toEqual([]);
+      });
+
+      it("should split CSV, trimming spaces and dropping empty items", () => {
+        const config = configSchema.parse(
+          transformEnvToConfig({
+            DISABLED_TOOLS: " gui* , sync,,deleteNotes , ",
+          }),
+        );
+        expect(config.disabledTools).toEqual(["gui*", "sync", "deleteNotes"]);
+      });
+
+      it("should keep entry case as given", () => {
+        const config = configSchema.parse({
+          ...base,
+          disabledTools: "Sync,GUI*",
+        });
+        expect(config.disabledTools).toEqual(["Sync", "GUI*"]);
       });
     });
 

@@ -457,6 +457,38 @@ Or in MCP client configuration:
 }
 ```
 
+### Disabling Tools (all modes)
+
+`DISABLED_TOOLS` removes tools from the server entirely. A disabled tool does not appear in the tool list, and calling it fails with an unknown-tool error. If the entries disable every tool, the server offers no tools at all, so listing or calling tools fails with a method-not-found error instead. Prompts and resources are not affected.
+
+The MCPB bundle (Claude Desktop extension) has no setting for it, so it applies to npm/CLI installs, which are configured through environment variables.
+
+The value is a comma-separated list. Each entry is either:
+- an exact tool name, such as `sync` or `deleteNotes`
+- a prefix ending in `*`, such as `gui*`, which matches every tool whose name starts with `gui`
+
+A `*` anywhere other than the end is treated as a plain character. Names are case-sensitive and do not follow one naming style (`guiBrowse`, `get_due_cards`), so copy them from the [tool list](#available-tools). An entry that matches no tool produces a warning at startup and the server starts anyway.
+
+```bash
+# Hide the GUI tools, sync and note deletion
+DISABLED_TOOLS="gui*,sync,deleteNotes" ankimcp --stdio
+```
+
+It works the same in STDIO, HTTP and tunnel mode. In an MCP client configuration, put it in `env`:
+```json
+{
+  "mcpServers": {
+    "anki-mcp": {
+      "command": "npx",
+      "args": ["-y", "@ankimcp/anki-mcp-server", "--stdio"],
+      "env": {
+        "DISABLED_TOOLS": "gui*"
+      }
+    }
+  }
+}
+```
+
 ## Connect to Claude Desktop (Local Mode)
 
 You can configure the server in Claude Desktop by either:
@@ -500,6 +532,7 @@ For more details, see the [official MCP documentation](https://modelcontextproto
 | `ANKI_CONNECT_API_KEY` | API key if configured in AnkiConnect | - |
 | `ANKI_CONNECT_TIMEOUT` | Request timeout in ms | `5000` |
 | `READ_ONLY` | Enable read-only mode (`true` or `1`) | `false` |
+| `DISABLED_TOOLS` | Tools to leave out of registration (comma-separated names or `prefix*` patterns, e.g. `gui*,sync`). See [Disabling Tools](#disabling-tools-all-modes). | - |
 | `PORT` | HTTP mode: port to listen on (`--port` flag takes precedence) | `3000` |
 | `HOST` | HTTP mode: address to bind to (`--host` flag takes precedence) | `127.0.0.1` |
 | `ALLOWED_HOSTS` | HTTP mode: extra `Host` header values to accept beyond loopback (comma-separated hostnames). Required when binding to a LAN/public address or running behind a reverse proxy. See [HTTP Mode Configuration](#http-mode-configuration). | loopback only |

@@ -16,6 +16,9 @@ interface TransportConfig {
   // STDIO mode: command and args to spawn server
   command?: string;
   args?: string[];
+  // STDIO mode: extra env for the spawned server. The Inspector passes the
+  // server only a minimal default env plus what is given with `-e`.
+  env?: Record<string, string>;
 }
 
 // Check if testing against installed npm package
@@ -80,14 +83,15 @@ interface McpResource {
  */
 export function setTransport(
   mode: TransportMode,
-  options?: { readOnly?: boolean },
+  options?: { readOnly?: boolean; env?: Record<string, string> },
 ): void {
   if (mode === "http") {
     currentConfig = HTTP_CONFIG;
-  } else if (options?.readOnly) {
-    currentConfig = STDIO_READ_ONLY_CONFIG;
   } else {
-    currentConfig = STDIO_CONFIG;
+    currentConfig = {
+      ...(options?.readOnly ? STDIO_READ_ONLY_CONFIG : STDIO_CONFIG),
+      env: options?.env,
+    };
   }
 }
 
@@ -125,6 +129,9 @@ export function runInspector(
       "--transport",
       "stdio",
     );
+    for (const [key, value] of Object.entries(currentConfig.env ?? {})) {
+      args.push("-e", `${key}=${value}`);
+    }
   }
 
   args.push("--method", method);

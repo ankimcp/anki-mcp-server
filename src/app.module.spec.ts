@@ -1,6 +1,24 @@
+import type { DynamicModule, Type } from "@nestjs/common";
 import { Test, TestingModule } from "@nestjs/testing";
 import { MCP_STRATEGY } from "@rekog/mcp-nest";
 import { AppModule } from "./app.module";
+import {
+  AddNoteTool,
+  DeleteNotesTool,
+  ESSENTIAL_MCP_TOOLS,
+  ListDecksTool,
+  McpPrimitivesAnkiEssentialModule,
+  ReviewSessionPrompt,
+  SyncTool,
+  SystemInfoResource,
+  TwentyRulesPrompt,
+} from "./mcp/primitives/essential";
+import {
+  GUI_MCP_TOOLS,
+  GuiBrowseTool,
+  McpPrimitivesAnkiGuiModule,
+} from "./mcp/primitives/gui";
+import { DisabledToolsReporter } from "./mcp/disabled-tools.reporter";
 import { AppConfigService } from "./app-config.service";
 import { createMcpStrategy } from "./bootstrap";
 import { createMcpHttpServer } from "./http/mcp-http.factory";
@@ -258,6 +276,87 @@ describe("AppModule", () => {
 
       expect(mcpHttp.strategy.options.name).toBe("anki-mcp-server");
       expect(mcpHttp.strategy.options.version).toBe(getVersion());
+    });
+  });
+
+  describe("DISABLED_TOOLS", () => {
+    const originalEnv = process.env;
+
+    const builders: Array<[string, () => DynamicModule]> = [
+      [
+        "forStdio",
+        () => AppModule.forStdio(stdioStrategy(), buildConfigInput()),
+      ],
+      ["forHttp", () => AppModule.forHttp(httpServer(), buildConfigInput())],
+      ["forTunnel", () => AppModule.forTunnel(stdioStrategy(), {})],
+    ];
+
+    function controllersOf(app: DynamicModule, module: Type): unknown[] {
+      const imported = app.imports?.find(
+        (entry) => (entry as DynamicModule).module === module,
+      ) as DynamicModule | undefined;
+      expect(imported).toBeDefined();
+      return imported!.controllers ?? [];
+    }
+
+    beforeEach(() => {
+      process.env = { ...originalEnv };
+    });
+
+    afterEach(() => {
+      process.env = originalEnv;
+    });
+
+    describe.each(builders)("%s", (_name, build) => {
+      it("registers every capability class when unset", () => {
+        delete process.env.DISABLED_TOOLS;
+        const app = build();
+
+        expect(controllersOf(app, McpPrimitivesAnkiEssentialModule)).toEqual(
+          ESSENTIAL_MCP_TOOLS,
+        );
+        expect(controllersOf(app, McpPrimitivesAnkiGuiModule)).toEqual(
+          GUI_MCP_TOOLS,
+        );
+      });
+
+      it("leaves the matching tool classes out of both modules", () => {
+        process.env.DISABLED_TOOLS = "gui*,sync,deleteNotes";
+        const app = build();
+
+        const essential = controllersOf(app, McpPrimitivesAnkiEssentialModule);
+        expect(essential).not.toContain(SyncTool);
+        expect(essential).not.toContain(DeleteNotesTool);
+        expect(essential).toContain(ListDecksTool);
+        expect(essential).toContain(AddNoteTool);
+        expect(essential).toContain(ReviewSessionPrompt);
+        expect(essential).toContain(TwentyRulesPrompt);
+        expect(essential).toContain(SystemInfoResource);
+
+        const gui = controllersOf(app, McpPrimitivesAnkiGuiModule);
+        for (const guiTool of GUI_MCP_TOOLS) {
+          expect(gui).not.toContain(guiTool);
+        }
+      });
+
+      it("keeps the GUI module imported when all its tools are disabled", () => {
+        process.env.DISABLED_TOOLS = "gui*";
+        const app = build();
+
+        expect(controllersOf(app, McpPrimitivesAnkiGuiModule)).toEqual([]);
+      });
+
+      it("registers the DisabledToolsReporter", () => {
+        expect(build().providers).toContain(DisabledToolsReporter);
+      });
+    });
+
+    it("keeps the exported controller arrays complete", () => {
+      process.env.DISABLED_TOOLS = "gui*,sync";
+      AppModule.forStdio(stdioStrategy(), buildConfigInput());
+
+      expect(ESSENTIAL_MCP_TOOLS).toContain(SyncTool);
+      expect(GUI_MCP_TOOLS).toContain(GuiBrowseTool);
     });
   });
 

@@ -34,6 +34,7 @@ export { GuiUndoTool } from "./tools/gui-undo.tool";
 // Module
 import { Module, DynamicModule, Provider } from "@nestjs/common";
 import { AnkiConnectClient } from "../../clients/anki-connect.client";
+import { filterDisabledTools } from "../../utils/tool-filter.utils";
 import { GuiBrowseTool } from "./tools/gui-browse.tool";
 import { GuiSelectCardTool } from "./tools/gui-select-card.tool";
 import { GuiSelectedNotesTool } from "./tools/gui-selected-notes.tool";
@@ -69,6 +70,8 @@ export interface McpPrimitivesAnkiGuiModuleOptions {
   ankiConfigProvider: Provider;
   /** Required when ankiConfigProvider uses AppConfigService (provides APP_CONFIG dependency) */
   appConfigProvider?: Provider;
+  /** `DISABLED_TOOLS` entries; matching tools are not registered */
+  disabledTools: readonly string[];
 }
 
 @Module({})
@@ -87,7 +90,7 @@ export class McpPrimitivesAnkiGuiModule {
 
     return {
       module: McpPrimitivesAnkiGuiModule,
-      controllers: GUI_MCP_TOOLS,
+      controllers: filterDisabledTools(GUI_MCP_TOOLS, options.disabledTools),
       providers,
       exports: [AnkiConnectClient],
     };
