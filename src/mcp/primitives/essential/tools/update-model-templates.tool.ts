@@ -2,8 +2,21 @@ import { Logger } from "@nestjs/common";
 import { Payload } from "@nestjs/microservices";
 import { McpController, Tool } from "@rekog/mcp-nest";
 import { z } from "zod";
-import { AnkiConnectClient } from "@/mcp/clients/anki-connect.client";
+import {
+  AnkiConnectClient,
+  AnkiConnectError,
+} from "@/mcp/clients/anki-connect.client";
 import { createErrorResponse } from "@/mcp/utils/anki.utils";
+
+const TEMPLATES_REJECTED_HINT =
+  "Anki rejected the template update; the error names the problem, for example a field the note type does not have. " +
+  "The note type was not changed. modelFieldNames lists its fields.";
+
+const WRITE_NO_ANKI_ERROR_HINT =
+  "The request failed without an error from Anki; the error names the cause, for example Anki not running or AnkiConnect not responding";
+
+const GENERIC_HINT =
+  "This can happen when Anki is not running or the model name is wrong";
 
 /**
  * Tool for updating card templates of an existing model
@@ -124,12 +137,31 @@ export class UpdateModelTemplatesTool {
 
       const templateCount = Object.keys(templates).length;
 
-      await this.ankiClient.invoke("updateModelTemplates", {
-        model: {
-          name: modelName,
-          templates,
-        },
-      });
+      // The pre-flight lookup has already established that the model exists,
+      // so an error in Anki's reply is about the write, not a missing model.
+      // A failure without an error from Anki gets its own hint.
+      try {
+        await this.ankiClient.invoke("updateModelTemplates", {
+          model: {
+            name: modelName,
+            templates,
+          },
+        });
+      } catch (error) {
+        this.logger.error(
+          `Failed to write templates for model ${modelName}`,
+          error,
+        );
+        const rejectedByAnki =
+          error instanceof AnkiConnectError &&
+          error.originalError !== undefined;
+        return createErrorResponse(error, {
+          modelName,
+          hint: rejectedByAnki
+            ? TEMPLATES_REJECTED_HINT
+            : WRITE_NO_ANKI_ERROR_HINT,
+        });
+      }
 
       this.logger.log(
         `Successfully updated ${templateCount} templates for model: ${modelName}`,
@@ -164,7 +196,7 @@ export class UpdateModelTemplatesTool {
 
       return createErrorResponse(error, {
         modelName,
-        hint: "This can happen when Anki is not running or the model name is wrong",
+        hint: GENERIC_HINT,
       });
     }
   }

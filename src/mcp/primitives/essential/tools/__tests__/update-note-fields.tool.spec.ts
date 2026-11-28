@@ -148,7 +148,7 @@ describe("UpdateNoteFieldsTool", () => {
     it("should handle note not found error", async () => {
       // Arrange
       const noteId = 9999999999;
-      ankiClient.invoke.mockResolvedValueOnce([]); // Empty notesInfo response
+      ankiClient.invoke.mockResolvedValueOnce([{}]); // AnkiConnect's reply for an unknown note ID
 
       // Act
       const rawResult = await tool.updateNoteFields({
@@ -160,10 +160,60 @@ describe("UpdateNoteFieldsTool", () => {
       const result = parseToolResult(rawResult);
 
       // Assert
+      expect(rawResult).toHaveProperty("isError", true);
       expect(result.success).toBe(false);
-      expect(result.error).toContain("Note not found");
+      expect(result.error).toBe(`Note ${noteId} not found`);
       expect(result.hint).toContain(
         "The note ID is invalid or the note has been deleted",
+      );
+      expect(result.hint).not.toContain("Anki is not running");
+    });
+
+    it("does not call the updateNoteFields action for a missing note", async () => {
+      ankiClient.invoke.mockResolvedValueOnce([{}]);
+
+      const rawResult = await tool.updateNoteFields({
+        note: { id: 1, fields: { Front: "x" } },
+      });
+      const result = parseToolResult(rawResult);
+
+      expect(result.error).toBe("Note 1 not found");
+      expect(ankiClient.invoke).toHaveBeenCalledTimes(1);
+      expect(ankiClient.invoke).not.toHaveBeenCalledWith(
+        "updateNoteFields",
+        expect.anything(),
+      );
+    });
+
+    it("returns the not-found error when notesInfo returns []", async () => {
+      ankiClient.invoke.mockResolvedValueOnce([]);
+
+      const rawResult = await tool.updateNoteFields({
+        note: { id: 1, fields: { Front: "x" } },
+      });
+      const result = parseToolResult(rawResult);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe("Note 1 not found");
+      expect(ankiClient.invoke).not.toHaveBeenCalledWith(
+        "updateNoteFields",
+        expect.anything(),
+      );
+    });
+
+    it("returns the not-found error when notesInfo returns [null]", async () => {
+      ankiClient.invoke.mockResolvedValueOnce([null]);
+
+      const rawResult = await tool.updateNoteFields({
+        note: { id: 1, fields: { Front: "x" } },
+      });
+      const result = parseToolResult(rawResult);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe("Note 1 not found");
+      expect(ankiClient.invoke).not.toHaveBeenCalledWith(
+        "updateNoteFields",
+        expect.anything(),
       );
     });
 

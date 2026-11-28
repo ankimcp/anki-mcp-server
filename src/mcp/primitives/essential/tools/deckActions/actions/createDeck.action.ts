@@ -1,10 +1,23 @@
 import { AnkiConnectClient } from "@/mcp/clients/anki-connect.client";
+import {
+  DECK_SEPARATOR,
+  ExistingDeck,
+  deckPath,
+  findExistingDeck,
+  normalizeDeckName,
+  resolveDeckTarget,
+  validateDeckName,
+} from "@/mcp/utils/deck-name.utils";
 
 /**
  * Parameters for createDeck action
  */
 export interface CreateDeckParams {
-  /** The name of the deck to create. "::" separates nesting levels (e.g. "Parent::Child::Grandchild") */
+  /**
+   * The name of the deck to create. "::" separates nesting levels (e.g.
+   * "Parent::Child::Grandchild"); every level needs a name, and a new deck can
+   * have at most MAX_DECK_DEPTH levels (an existing deck of any depth is reused)
+   */
   deckName: string;
 }
 
@@ -12,26 +25,29 @@ export interface CreateDeckParams {
  * Result of createDeck action
  */
 export interface CreateDeckResult {
-  success: boolean;
-  deckId?: number;
+  success: true;
+  deckId: number;
+  /** The name Anki stored: an existing deck's or ancestor's spelling wins over the input's */
   deckName: string;
-  message: string;
   created: boolean;
-  exists?: boolean;
-  /** For nested names, everything before the last "::" (e.g. "A::B" for "A::B::C") */
-  parentDeck?: string;
-  /** For nested names, the last "::" component */
-  childDeck?: string;
-  /** For nested names, whether the immediate parent deck already existed before this call */
-  parentExisted?: boolean;
+  /** Present, and true, only when the deck already existed */
+  exists?: true;
+  /** Full name of every level from the top-level deck down to this one */
+  decks: string[];
+  depth: number;
+  /** Full names of the ancestor decks this call created, top-down */
+  createdParentDecks: string[];
+  message: string;
 }
 
 /**
  * Create a new empty Anki deck
  *
- * Supports nested decks at any depth (e.g., "Japanese::JLPT::N5"). Anki creates
- * any missing ancestor decks along with the new deck. Will not overwrite
- * existing decks.
+ * Supports nested decks (e.g., "Japanese::JLPT::N5"); Anki creates any missing
+ * ancestor decks along with the new deck. Will not overwrite existing decks.
+ * Name rules and the depth limit for new decks are in `deck-name.utils.ts`.
+ *
+ * @throws {DeckNameValidationError} When the name breaks the deck-name rules.
  *
  * @see https://git.sr.ht/~foosoft/anki-connect#createdeck
  */
@@ -41,48 +57,14 @@ export async function createDeck(
 ): Promise<CreateDeckResult> {
   const { deckName } = params;
 
-  const nested = deckName.split("::").length > 1;
-
-  // Check for empty parts. Anki would store such a part as "blank".
-  const normalizedParts = normalizeDeckName(deckName).split("::");
-  if (normalizedParts.some((part) => part === "")) {
-    throw new Error("Deck name parts cannot be empty");
-  }
+  validateDeckName(deckName);
 
   // AnkiConnect's createDeck returns the id of an existing deck instead of
-  // failing, so existence has to be checked up front. Anki matches deck names
-  // case-insensitively, so the lookup does too and reports the stored spelling.
+  // failing, so existence has to be checked up front.
   const existingDecks =
     await client.invoke<Record<string, number>>("deckNamesAndIds");
-  const findExisting = (name: string): [string, number] | undefined => {
-    const key = deckNameKey(name);
-    return Object.entries(existingDecks).find(
-      ([existingName]) => deckNameKey(existingName) === key,
-    );
-  };
 
-  const existingResult = ([storedName, storedId]: [
-    string,
-    number,
-  ]): CreateDeckResult => {
-    const result: CreateDeckResult = {
-      success: true,
-      deckId: storedId,
-      deckName: storedName,
-      message: `Deck "${storedName}" already exists; nothing was created`,
-      created: false,
-      exists: true,
-    };
-    if (nested) {
-      const [storedParent, storedChild] = splitParent(storedName);
-      result.parentDeck = storedParent;
-      result.childDeck = storedChild;
-      result.parentExisted = true;
-    }
-    return result;
-  };
-
-  const existingDeck = findExisting(deckName);
+  const existingDeck = resolveDeckTarget(deckName, existingDecks);
   if (existingDeck) {
     return existingResult(existingDeck);
   }
@@ -104,64 +86,76 @@ export async function createDeck(
     return existingResult(existingById);
   }
 
-  // Anki compares deck names with full Unicode case folding, so a new child
-  // can land under an existing parent that the name lookup missed (e.g.
+  // Anki compares deck names with full Unicode case folding, so a new deck can
+  // land under an existing ancestor that the name lookup missed (e.g.
   // "STRASSE::Kind" under "Straße"). The stored name is the authority.
   const storedName = await lookupStoredName(client, deckId);
-  let parentName: string | undefined;
-  let childName: string | undefined;
-  let parentExisted: boolean | undefined;
-  let resolvedName: string;
-  if (storedName !== undefined) {
-    resolvedName = storedName;
-    if (nested) {
-      [parentName, childName] = splitParent(storedName);
-      parentExisted = Object.hasOwn(existingDecks, parentName);
-    }
-  } else {
-    const [normalizedParent, normalizedChild] = splitParent(
-      normalizedParts.join("::"),
-    );
-    const existingParent = nested ? findExisting(normalizedParent) : undefined;
-    if (nested) {
-      parentName = existingParent ? existingParent[0] : normalizedParent;
-      childName = normalizedChild;
-      parentExisted = existingParent !== undefined;
-    }
-    resolvedName =
-      parentName !== undefined
-        ? `${parentName}::${childName}`
-        : normalizedParts[0];
-  }
+  const decks =
+    storedName !== undefined
+      ? deckPath(storedName)
+      : resolveFallbackPath(deckName, existingDecks);
+  const createdParentDecks = decks
+    .slice(0, -1)
+    .filter((ancestor) => !Object.hasOwn(existingDecks, ancestor));
+  const resolvedName = decks[decks.length - 1];
 
-  const result: CreateDeckResult = {
+  return {
     success: true,
-    deckId: deckId,
+    deckId,
     deckName: resolvedName,
-    message: `Successfully created deck "${resolvedName}"`,
     created: true,
+    decks,
+    depth: decks.length,
+    createdParentDecks,
+    message: createdMessage(resolvedName, createdParentDecks),
   };
+}
 
-  // If it's a parent::child structure, report honestly whether the parent was
-  // created here or already existed.
-  if (parentName !== undefined && childName !== undefined) {
-    result.parentDeck = parentName;
-    result.childDeck = childName;
-    result.parentExisted = parentExisted;
-    result.message = parentExisted
-      ? `Found existing parent deck "${parentName}"; created child deck "${childName}"`
-      : `Created parent deck "${parentName}" and child deck "${childName}"`;
+function existingResult([
+  storedName,
+  storedId,
+]: ExistingDeck): CreateDeckResult {
+  const decks = deckPath(storedName);
+  return {
+    success: true,
+    deckId: storedId,
+    deckName: storedName,
+    created: false,
+    exists: true,
+    decks,
+    depth: decks.length,
+    createdParentDecks: [],
+    message: `Deck "${storedName}" already exists`,
+  };
+}
+
+function createdMessage(deckName: string, createdParents: string[]): string {
+  if (createdParents.length === 0) {
+    return `Successfully created deck "${deckName}"`;
   }
-
-  return result;
+  const noun = createdParents.length === 1 ? "parent deck" : "parent decks";
+  const quoted = createdParents.map((name) => `"${name}"`).join(", ");
+  return `Successfully created deck "${deckName}" and ${noun} ${quoted}`;
 }
 
 /**
- * Splits a nested deck name at its last "::" into [parent path, child name].
+ * The deck path to report when the stored name cannot be read back: the
+ * normalized input, with each ancestor that matches an existing deck
+ * case-insensitively spelled as stored.
  */
-function splitParent(name: string): [string, string] {
-  const index = name.lastIndexOf("::");
-  return [name.slice(0, index), name.slice(index + 2)];
+function resolveFallbackPath(
+  deckName: string,
+  existingDecks: Record<string, number>,
+): string[] {
+  const path: string[] = [];
+  for (const part of normalizeDeckName(deckName).split(DECK_SEPARATOR)) {
+    const candidate =
+      path.length > 0
+        ? `${path[path.length - 1]}${DECK_SEPARATOR}${part}`
+        : part;
+    path.push(findExistingDeck(existingDecks, candidate)?.[0] ?? candidate);
+  }
+  return path;
 }
 
 /**
@@ -180,27 +174,4 @@ async function lookupStoredName(
   } catch {
     return undefined;
   }
-}
-
-/**
- * Approximates how Anki stores a deck name: each "::" component is
- * NFC-normalized, stripped of ASCII control characters, and stripped of
- * surrounding whitespace and colons.
- */
-function normalizeDeckName(name: string): string {
-  return name
-    .split("::")
-    .map((part) =>
-      part
-        .normalize("NFC")
-        // eslint-disable-next-line no-control-regex
-        .replace(/[\u0000-\u001f\u007f]/gu, "")
-        .replace(/^[\s:]+|[\s:]+$/gu, ""),
-    )
-    .join("::");
-}
-
-/** Comparison key for deck names: the normalized name, ignoring case. */
-function deckNameKey(name: string): string {
-  return normalizeDeckName(name).toLowerCase();
 }

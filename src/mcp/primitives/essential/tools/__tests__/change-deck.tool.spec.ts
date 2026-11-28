@@ -116,8 +116,119 @@ describe("ChangeDeckTool", () => {
     const rawResult = await tool.execute(params);
     const result = parseToolResult(rawResult);
 
-    expect(result.success).toBe(false);
-    expect(result.error).toContain("deck name is required");
+    expect(rawResult).toHaveProperty("isError", true);
+    expect(result).toEqual({
+      success: false,
+      error: "Deck name cannot be empty",
+      action: "changeDeck",
+      hint: "A deck name is required, e.g. 'Spanish' or 'Spanish::Verbs'",
+      deckName: "",
+    });
+    expect(ankiClient.invoke).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["   ", "Deck name cannot be empty"],
+    [":::", "Deck name cannot be empty"],
+    ["A::::B", "Deck name level 2 of 3 is empty"],
+    ["::Verbs", "Deck name level 1 of 2 is empty"],
+    ["Spanish::   ", "Deck name level 2 of 2 is empty"],
+    ["A::B::C::", "Deck name level 4 of 4 is empty"],
+    [
+      "Spanish::Verbs\n",
+      "Deck name level 2 of 2 contains control character U+000A",
+    ],
+    [
+      "Root:\x01:Verbs",
+      "Deck name level 1 of 1 contains control character U+0001",
+    ],
+  ])(
+    "rejects the deck name %p before touching any card",
+    async (deck, message) => {
+      const rawResult = await tool.execute({ cards: [1234567890], deck });
+      const result = parseToolResult(rawResult);
+
+      expect(rawResult).toHaveProperty("isError", true);
+      expect(result.success).toBe(false);
+      expect(result.error).toBe(message);
+      expect(result.deckName).toBe(deck);
+      expect(typeof result.hint).toBe("string");
+      expect(ankiClient.invoke).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not look up decks for a target within the depth limit", async () => {
+    const deck = Array.from({ length: 10 }, (_, i) => `L${i + 1}`).join("::");
+    ankiClient.invoke
+      .mockResolvedValueOnce(mockCardsInfo([1]))
+      .mockResolvedValueOnce(null);
+
+    const result = parseToolResult(await tool.execute({ cards: [1], deck }));
+
+    expect(result.success).toBe(true);
+    expect(result.targetDeck).toBe(deck);
+    expect(ankiClient.invoke).toHaveBeenCalledTimes(2);
+    expect(ankiClient.invoke).not.toHaveBeenCalledWith("deckNamesAndIds");
+  });
+
+  it("rejects a new target deeper than 10 levels without moving cards", async () => {
+    const parent = Array.from({ length: 10 }, (_, i) => `L${i + 1}`).join("::");
+    const deck = `${parent}::Other`;
+    ankiClient.invoke.mockResolvedValueOnce({ [parent]: 10 });
+
+    const rawResult = await tool.execute({ cards: [1], deck });
+    const result = parseToolResult(rawResult);
+
+    expect(rawResult).toHaveProperty("isError", true);
+    expect(result.error).toBe(
+      "Deck name has 11 levels; a new deck can have at most 10",
+    );
+    expect(result.hint).toContain("An existing deck of any depth can be used");
+    expect(ankiClient.invoke).toHaveBeenCalledTimes(1);
+    expect(ankiClient.invoke).toHaveBeenCalledWith("deckNamesAndIds");
+  });
+
+  it("returns an error without moving cards when the deck lookup for a target deeper than 10 levels fails", async () => {
+    const deck = Array.from({ length: 11 }, (_, i) => `L${i + 1}`).join("::");
+    ankiClient.invoke.mockRejectedValueOnce(
+      new Error("deckNamesAndIds failed"),
+    );
+
+    const rawResult = await tool.execute({ cards: [1], deck });
+    const result = parseToolResult(rawResult);
+
+    expect(rawResult).toHaveProperty("isError", true);
+    expect(result).toEqual({
+      success: false,
+      error: "deckNamesAndIds failed",
+      action: "changeDeck",
+      hint: "This can happen when Anki is not running, the card IDs are invalid, or the deck name is wrong",
+    });
+    expect(ankiClient.invoke).toHaveBeenCalledTimes(1);
+    expect(ankiClient.invoke).toHaveBeenCalledWith("deckNamesAndIds");
+    expect(ankiClient.invoke).not.toHaveBeenCalledWith(
+      "changeDeck",
+      expect.anything(),
+    );
+  });
+
+  it("moves cards into an existing deck deeper than 10 levels", async () => {
+    const deck = Array.from({ length: 12 }, (_, i) => `L${i + 1}`).join("::");
+    ankiClient.invoke
+      .mockResolvedValueOnce({ [deck]: 12 }) // deckNamesAndIds
+      .mockResolvedValueOnce(mockCardsInfo([1]))
+      .mockResolvedValueOnce(null);
+
+    const result = parseToolResult(
+      await tool.execute({ cards: [1], deck: deck.toLowerCase() }),
+    );
+
+    expect(result.success).toBe(true);
+    expect(ankiClient.invoke).toHaveBeenNthCalledWith(1, "deckNamesAndIds");
+    expect(ankiClient.invoke).toHaveBeenNthCalledWith(3, "changeDeck", {
+      cards: [1],
+      deck: deck.toLowerCase(),
+    });
   });
 
   it("should fail when a card ID does not exist", async () => {

@@ -1,7 +1,16 @@
 import { Test, TestingModule } from "@nestjs/testing";
 import { UpdateModelTemplatesTool } from "../update-model-templates.tool";
-import { AnkiConnectClient } from "@/mcp/clients/anki-connect.client";
+import {
+  AnkiConnectClient,
+  AnkiConnectError,
+  ReadOnlyModeError,
+} from "@/mcp/clients/anki-connect.client";
+import { READ_ONLY_HINT } from "@/mcp/utils/anki.utils";
 import { parseToolResult } from "@/test-fixtures/test-helpers";
+
+const TEMPLATES_REJECTED_HINT =
+  "Anki rejected the template update; the error names the problem, for example a field the note type does not have. " +
+  "The note type was not changed. modelFieldNames lists its fields.";
 
 describe("UpdateModelTemplatesTool", () => {
   let tool: UpdateModelTemplatesTool;
@@ -257,6 +266,148 @@ describe("UpdateModelTemplatesTool", () => {
       expect(result.success).toBe(false);
       expect(result.error).toBeDefined();
       expect(result.hint).toContain("Anki is not running");
+    });
+
+    it("gives the rejection hint when Anki rejects the write with a 'not found' message", async () => {
+      const modelName = "Basic";
+      const templates = {
+        "Card 1": { Front: "{{Missing}}", Back: "{{Back}}" },
+      };
+      const ankiMessage =
+        "Card template 1 in note type 'Basic' has a problem. Field 'Missing' not found.";
+
+      ankiClient.invoke
+        .mockResolvedValueOnce({
+          "Card 1": { Front: "{{Front}}", Back: "{{Back}}" },
+        })
+        .mockRejectedValueOnce(
+          new AnkiConnectError(
+            `AnkiConnect error: ${ankiMessage}`,
+            "updateModelTemplates",
+            ankiMessage,
+          ),
+        );
+
+      const rawResult = await tool.updateModelTemplates({
+        modelName,
+        templates,
+      });
+      const result = parseToolResult(rawResult);
+
+      expect(rawResult).toHaveProperty("isError", true);
+      expect(result.error).toBe(`AnkiConnect error: ${ankiMessage}`);
+      expect(result.hint).toBe(TEMPLATES_REJECTED_HINT);
+      expect(result.hint).not.toContain("Model not found");
+      expect(result.modelName).toBe(modelName);
+    });
+
+    it("gives the rejection hint when Anki rejects the write with a message without 'not found'", async () => {
+      const modelName = "Basic";
+      const templates = {
+        "Card 1": { Front: "No fields here", Back: "{{Back}}" },
+      };
+      const ankiMessage =
+        "Card template 1 in note type 'Basic' has a problem. The front of this card template has no field.";
+
+      ankiClient.invoke
+        .mockResolvedValueOnce({
+          "Card 1": { Front: "{{Front}}", Back: "{{Back}}" },
+        })
+        .mockRejectedValueOnce(
+          new AnkiConnectError(
+            `AnkiConnect error: ${ankiMessage}`,
+            "updateModelTemplates",
+            ankiMessage,
+          ),
+        );
+
+      const rawResult = await tool.updateModelTemplates({
+        modelName,
+        templates,
+      });
+      const result = parseToolResult(rawResult);
+
+      expect(rawResult).toHaveProperty("isError", true);
+      expect(result.error).toBe(`AnkiConnect error: ${ankiMessage}`);
+      expect(result.hint).toBe(TEMPLATES_REJECTED_HINT);
+    });
+
+    it("carries the read-only hint when read-only mode blocks the write", async () => {
+      ankiClient.invoke
+        .mockResolvedValueOnce({
+          "Card 1": { Front: "{{Front}}", Back: "{{Back}}" },
+        })
+        .mockRejectedValueOnce(new ReadOnlyModeError("updateModelTemplates"));
+
+      const rawResult = await tool.updateModelTemplates({
+        modelName: "Basic",
+        templates: { "Card 1": { Front: "{{Front}}", Back: "{{Back}}" } },
+      });
+      const result = parseToolResult(rawResult);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("read-only mode");
+      expect(result.hint).toBe(READ_ONLY_HINT);
+    });
+
+    it("gives the write-path no-Anki-error hint when the write fails without an error from Anki", async () => {
+      const modelName = "Basic";
+      const templates = {
+        "Card 1": { Front: "{{Front}}", Back: "{{Back}}" },
+      };
+
+      ankiClient.invoke
+        .mockResolvedValueOnce({
+          "Card 1": { Front: "{{Front}}", Back: "{{Back}}" },
+        })
+        .mockRejectedValueOnce(
+          new AnkiConnectError(
+            "Cannot connect to Anki. Please ensure Anki is running and AnkiConnect plugin is installed.",
+            "updateModelTemplates",
+          ),
+        );
+
+      const rawResult = await tool.updateModelTemplates({
+        modelName,
+        templates,
+      });
+      const result = parseToolResult(rawResult);
+
+      expect(result.success).toBe(false);
+      expect(result.hint).toBe(
+        "The request failed without an error from Anki; the error names the cause, for example Anki not running or AnkiConnect not responding",
+      );
+    });
+
+    it("keeps the model-not-found hint when the pre-flight lookup fails", async () => {
+      const modelName = "NonExistent";
+      const templates = {
+        "Card 1": { Front: "{{Front}}", Back: "{{Back}}" },
+      };
+
+      ankiClient.invoke.mockRejectedValueOnce(
+        new AnkiConnectError(
+          "AnkiConnect error: model was not found: NonExistent",
+          "modelTemplates",
+          "model was not found: NonExistent",
+        ),
+      );
+
+      const rawResult = await tool.updateModelTemplates({
+        modelName,
+        templates,
+      });
+      const result = parseToolResult(rawResult);
+
+      expect(result.success).toBe(false);
+      expect(result.hint).toBe(
+        "Model not found. modelNames lists the available models.",
+      );
+      expect(ankiClient.invoke).toHaveBeenCalledTimes(1);
+      expect(ankiClient.invoke).not.toHaveBeenCalledWith(
+        "updateModelTemplates",
+        expect.anything(),
+      );
     });
 
     it("should handle generic errors", async () => {

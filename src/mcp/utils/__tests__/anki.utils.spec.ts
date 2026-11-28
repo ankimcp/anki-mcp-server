@@ -9,6 +9,7 @@ import {
   MediaImportDirError,
   MediaImportDirNotFoundError,
 } from "@/mcp/utils/media-validation.utils";
+import { DeckNameValidationError } from "@/mcp/utils/deck-name.utils";
 import {
   MEDIA_FILENAME_HINT,
   MEDIA_FILE_NOT_FOUND_HINT,
@@ -124,6 +125,23 @@ describe("createErrorResponse", () => {
       expect(data.hint).toBe(hint);
     },
   );
+
+  it("replaces the caller's hint with the error's own hint for a DeckNameValidationError", () => {
+    const data = parseErrorResponse(
+      createErrorResponse(
+        new DeckNameValidationError("bad name", "deck hint", "A::::B"),
+        { action: "createDeck", hint: "caller hint" },
+      ),
+    );
+
+    expect(data).toEqual({
+      success: false,
+      error: "bad name",
+      action: "createDeck",
+      hint: "deck hint",
+      deckName: "A::::B",
+    });
+  });
 
   it("says the file path is resolved on the MCP server's machine", () => {
     expect(MEDIA_FILE_NOT_FOUND_HINT).toContain(

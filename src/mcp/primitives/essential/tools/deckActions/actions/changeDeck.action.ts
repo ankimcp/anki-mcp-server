@@ -1,4 +1,10 @@
 import { AnkiConnectClient } from "@/mcp/clients/anki-connect.client";
+import {
+  MAX_DECK_DEPTH,
+  deckDepth,
+  resolveDeckTarget,
+  validateDeckName,
+} from "@/mcp/utils/deck-name.utils";
 
 /**
  * Parameters for changeDeck action
@@ -52,12 +58,14 @@ export class InvalidCardIdsError extends Error {
  * Move cards to a different deck
  *
  * Moves the specified cards to the target deck.
- * If the deck doesn't exist, it will be created automatically.
+ * If the deck doesn't exist, it will be created automatically. The target
+ * name follows the same rules as createDeck (`deck-name.utils.ts`).
  *
  * Validates that all provided card IDs exist before issuing `changeDeck`,
  * because AnkiConnect's `changeDeck` silently returns null whether or not
  * the cards exist, which would otherwise hide bogus-ID bugs from callers.
  *
+ * @throws {DeckNameValidationError} When the target name breaks the deck-name rules.
  * @throws {InvalidCardIdsError} When any provided card ID doesn't exist.
  *
  * @see https://git.sr.ht/~foosoft/anki-connect#changedeck
@@ -74,9 +82,13 @@ export async function changeDeck(
     throw new Error("cards array cannot be empty");
   }
 
-  // Validate deck name
-  if (!deck || deck.trim() === "") {
-    throw new Error("deck name cannot be empty");
+  validateDeckName(deck);
+  if (deckDepth(deck) > MAX_DECK_DEPTH) {
+    // Only a name past the depth limit depends on whether the deck exists.
+    resolveDeckTarget(
+      deck,
+      await client.invoke<Record<string, number>>("deckNamesAndIds"),
+    );
   }
 
   const trimmedDeck = deck.trim();

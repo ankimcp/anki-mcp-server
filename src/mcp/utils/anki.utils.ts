@@ -15,6 +15,7 @@ import {
   MediaImportDirError,
   MediaImportDirNotFoundError,
 } from "./media-validation.utils";
+import { DeckNameValidationError } from "./deck-name.utils";
 
 /**
  * Hint attached to every read-only rejection. It replaces the caller's hint,
@@ -240,6 +241,9 @@ export function createErrorResponse(
     errorData.hint = MEDIA_IMPORT_DIR_NOT_FOUND_HINT;
   } else if (error instanceof MediaImportDirError) {
     errorData.hint = MEDIA_IMPORT_DIR_HINT;
+  } else if (error instanceof DeckNameValidationError) {
+    errorData.hint = error.hint;
+    errorData.deckName = error.deckName;
   }
 
   return {
