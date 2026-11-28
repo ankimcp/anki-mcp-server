@@ -149,8 +149,9 @@ export class UpdateNoteFieldsTool {
         notes: [note.id],
       });
 
-      if (!notesInfo || notesInfo.length === 0 || !notesInfo[0]) {
-        return createErrorResponse(new Error("Note not found"), {
+      // AnkiConnect returns `{}` (no noteId) for an unknown note ID.
+      if (typeof notesInfo?.[0]?.noteId !== "number") {
+        return createErrorResponse(new Error(`Note ${note.id} not found`), {
           noteId: note.id,
           hint: "The note ID is invalid or the note has been deleted. findNotes returns valid note IDs.",
         });

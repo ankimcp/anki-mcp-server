@@ -33,7 +33,8 @@ export class ReviewStatsTool {
       "Requires a start date; the deck is optional - omit it to analyze the entire collection (all decks). " +
       "End date defaults to today. " +
       "Days are calendar days (midnight to midnight) in the timezone of the machine running the server, assumed to be the machine running Anki; Anki's 'next day starts at' hour is not applied. " +
-      "Reviews of cards that were deleted afterwards are not included, so totals can be lower than Anki's own statistics.",
+      "Reviews of cards that were deleted afterwards are not included, so totals can be lower than Anki's own statistics. " +
+      "Counts answered reviews only; review-log entries written by setDueDate, forgetCards or a reschedule are excluded, as in Anki's own statistics.",
     parameters: z
       .object({
         deck: z
@@ -161,8 +162,11 @@ export class ReviewStatsTool {
       // enforced on both paths: cardReviews applies it server-side via its
       // strict startID (revlog `id > startID`), and fetchCollectionReviews
       // applies it in-process.
+      // Rows with button 0 were written by manual rescheduling (set due date,
+      // forget, reschedule), not by answering a card; Anki's own statistics
+      // skip them too (`button_chosen > 0`).
       const filteredReviews = reviews.filter(
-        (review) => review[0] <= endTimestamp,
+        (review) => review[0] <= endTimestamp && review[3] > 0,
       );
 
       // Step 2: Calculate daily review counts from filtered reviews

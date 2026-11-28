@@ -835,4 +835,185 @@ describe("ReviewStatsTool", () => {
       expect(result.retention.overall).toBe(0);
     });
   });
+
+  describe("rating-less review-log entries (ease 0)", () => {
+    const sumByRating = (r: ReviewStatsResult) =>
+      r.retention.by_rating.again +
+      r.retention.by_rating.hard +
+      r.retention.by_rating.good +
+      r.retention.by_rating.easy;
+
+    /** cardReviews tuple: [timestamp, cardId, usn, button, ivl, lastIvl, factor, time, type] */
+    const tuple = (ts: number, cardId: number, button: number) => [
+      ts,
+      cardId,
+      -1,
+      button,
+      4,
+      -60,
+      2500,
+      6157,
+      button === 0 ? 4 : 1,
+    ];
+
+    /** getReviewsOfCards entry */
+    const entry = (id: number, ease: number) => ({
+      id,
+      usn: -1,
+      ease,
+      ivl: 4,
+      lastIvl: -60,
+      factor: 2500,
+      time: 6000,
+      type: ease === 0 ? 4 : 1,
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it("per-deck path: excludes ease-0 entries from total_reviews, reviews_by_day and streak", async () => {
+      jest.useFakeTimers({ now: localNoon("2026-03-15") });
+
+      // 2026-03-14: one answered review plus a setDueDate and two forgetCards
+      // rows on the same card. 2026-03-15: only rating-less rows.
+      ankiClient.invoke.mockImplementation((action: string) => {
+        if (action === "cardReviews") {
+          return Promise.resolve([
+            tuple(localNoon("2026-03-14"), 1, 3),
+            tuple(localNoon("2026-03-14") + 1000, 1, 0),
+            tuple(localNoon("2026-03-14") + 2000, 1, 0),
+            tuple(localNoon("2026-03-14") + 3000, 1, 0),
+            tuple(localNoon("2026-03-15"), 1, 0),
+            tuple(localNoon("2026-03-15") + 1000, 1, 0),
+          ]);
+        }
+        return Promise.resolve({});
+      });
+
+      const rawResult = await tool.execute({
+        deck: "Default",
+        start_date: "2026-03-14",
+      });
+      const result = parseToolResult(rawResult) as ReviewStatsResult;
+
+      expect(result.reviews_by_day).toEqual([{ date: "2026-03-14", count: 1 }]);
+      expect(result.summary.total_reviews).toBe(1);
+      expect(result.summary.days_studied).toBe(1);
+      expect(result.summary.max_day).toEqual({ date: "2026-03-14", count: 1 });
+      expect(result.summary.min_day).toEqual({ date: "2026-03-14", count: 1 });
+      // Today (2026-03-15) has only rating-less rows, so it does not count.
+      expect(result.summary.streak).toBe(0);
+      expect(result.retention.by_rating).toEqual({
+        again: 0,
+        hard: 0,
+        good: 1,
+        easy: 0,
+      });
+      expect(result.summary.total_reviews).toBe(sumByRating(result));
+    });
+
+    it("per-deck path: a day with only ease-0 entries breaks the streak", async () => {
+      jest.useFakeTimers({ now: localNoon("2026-03-15") });
+
+      ankiClient.invoke.mockImplementation((action: string) => {
+        if (action === "cardReviews") {
+          return Promise.resolve([
+            tuple(localNoon("2026-03-13"), 1, 3),
+            tuple(localNoon("2026-03-14"), 1, 0),
+            tuple(localNoon("2026-03-15"), 1, 4),
+          ]);
+        }
+        return Promise.resolve({});
+      });
+
+      const rawResult = await tool.execute({
+        deck: "Default",
+        start_date: "2026-03-13",
+      });
+      const result = parseToolResult(rawResult) as ReviewStatsResult;
+
+      expect(result.reviews_by_day).toEqual([
+        { date: "2026-03-13", count: 1 },
+        { date: "2026-03-15", count: 1 },
+      ]);
+      expect(result.summary.days_studied).toBe(2);
+      expect(result.summary.streak).toBe(1);
+      expect(result.summary.total_reviews).toBe(2);
+      expect(result.summary.total_reviews).toBe(sumByRating(result));
+    });
+
+    it("collection path: excludes ease-0 entries from total_reviews, reviews_by_day and streak", async () => {
+      jest.useFakeTimers({ now: localNoon("2026-03-15") });
+
+      ankiClient.invoke.mockImplementation((action: string) => {
+        if (action === "cardReviews") {
+          throw new Error(
+            "cardReviews must not be called for the all-decks path",
+          );
+        }
+        if (action === "findCards") return Promise.resolve([101, 202]);
+        if (action === "getReviewsOfCards") {
+          return Promise.resolve({
+            "101": [
+              entry(localNoon("2026-03-14"), 3),
+              entry(localNoon("2026-03-14") + 1000, 0),
+              entry(localNoon("2026-03-14") + 2000, 0),
+              entry(localNoon("2026-03-14") + 3000, 0),
+            ],
+            "202": [
+              entry(localNoon("2026-03-15"), 0),
+              entry(localNoon("2026-03-15") + 1000, 0),
+            ],
+          });
+        }
+        return Promise.resolve({});
+      });
+
+      const rawResult = await tool.execute({ start_date: "2026-03-14" });
+      const result = parseToolResult(rawResult) as ReviewStatsResult;
+
+      expect(result.deck).toBe("All Decks");
+      expect(result.reviews_by_day).toEqual([{ date: "2026-03-14", count: 1 }]);
+      expect(result.summary.total_reviews).toBe(1);
+      expect(result.summary.days_studied).toBe(1);
+      expect(result.summary.streak).toBe(0);
+      expect(result.retention.by_rating).toEqual({
+        again: 0,
+        hard: 0,
+        good: 1,
+        easy: 0,
+      });
+      expect(result.summary.total_reviews).toBe(sumByRating(result));
+    });
+
+    it("collection path: a day with only ease-0 entries does not count toward days_studied or streak", async () => {
+      jest.useFakeTimers({ now: localNoon("2026-03-15") });
+
+      ankiClient.invoke.mockImplementation((action: string) => {
+        if (action === "findCards") return Promise.resolve([101]);
+        if (action === "getReviewsOfCards") {
+          return Promise.resolve({
+            "101": [
+              entry(localNoon("2026-03-13"), 2),
+              entry(localNoon("2026-03-14"), 0),
+              entry(localNoon("2026-03-15"), 1),
+            ],
+          });
+        }
+        return Promise.resolve({});
+      });
+
+      const rawResult = await tool.execute({ start_date: "2026-03-13" });
+      const result = parseToolResult(rawResult) as ReviewStatsResult;
+
+      expect(result.reviews_by_day).toEqual([
+        { date: "2026-03-13", count: 1 },
+        { date: "2026-03-15", count: 1 },
+      ]);
+      expect(result.summary.days_studied).toBe(2);
+      expect(result.summary.streak).toBe(1);
+      expect(result.summary.total_reviews).toBe(sumByRating(result));
+    });
+  });
 });

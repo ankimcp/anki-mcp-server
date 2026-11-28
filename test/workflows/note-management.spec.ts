@@ -315,7 +315,7 @@ describe("Note Management Workflow", () => {
       ankiClient.invoke.mockImplementation(
         async (action: string, _params?: any) => {
           if (action === "notesInfo") {
-            return []; // Note not found
+            return [{}]; // Note not found
           }
           return null;
         },
@@ -329,7 +329,7 @@ describe("Note Management Workflow", () => {
       });
       const updateResult = parseToolResult(updateRawResult);
       expect(updateResult.success).toBe(false);
-      expect(updateResult.error).toContain("Note not found");
+      expect(updateResult.error).toBe(`Note ${noteId} not found`);
 
       // Step 2: Create the note first
       ankiClient.invoke.mockImplementation(
