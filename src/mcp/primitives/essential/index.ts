@@ -72,6 +72,7 @@ export { SystemInfoResource } from "./resources/system-info.resource";
 // Module
 import { Module, DynamicModule, Provider } from "@nestjs/common";
 import { AnkiConnectClient } from "../../clients/anki-connect.client";
+import { filterDisabledTools } from "../../utils/tool-filter.utils";
 import { SyncTool } from "./tools/sync.tool";
 import { GetDueCardsTool } from "./tools/get-due-cards.tool";
 import { GetCardsTool } from "./tools/get-cards.tool";
@@ -177,6 +178,8 @@ export interface McpPrimitivesAnkiEssentialModuleOptions {
   ankiConfigProvider: Provider;
   /** Required when ankiConfigProvider uses AppConfigService (provides APP_CONFIG dependency) */
   appConfigProvider?: Provider;
+  /** `DISABLED_TOOLS` entries; matching tools are not registered */
+  disabledTools: readonly string[];
 }
 
 @Module({})
@@ -197,7 +200,10 @@ export class McpPrimitivesAnkiEssentialModule {
 
     return {
       module: McpPrimitivesAnkiEssentialModule,
-      controllers: ESSENTIAL_MCP_TOOLS,
+      controllers: filterDisabledTools(
+        ESSENTIAL_MCP_TOOLS,
+        options.disabledTools,
+      ),
       providers,
       exports: [AnkiConnectClient],
     };

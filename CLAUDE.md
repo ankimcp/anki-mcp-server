@@ -83,7 +83,8 @@ src/
     ├── clients/anki-connect.client.ts  # HTTP client using ky (retries, error handling, read-only guard)
     ├── config/anki-config.interface.ts # ANKI_CONFIG injection token + IAnkiConfig interface
     ├── types/anki.types.ts             # Shared Anki types (cards, notes, ratings)
-    ├── utils/                          # Shared utilities (anki.utils, date.utils, markdown.utils, stats.utils, media-validation.utils, card-states.utils, deck-hierarchy.utils, card-validation.utils, card-suspension.utils)
+    ├── disabled-tools.reporter.ts      # Startup log/warnings for DISABLED_TOOLS
+    ├── utils/                          # Shared utilities (anki.utils, date.utils, markdown.utils, stats.utils, media-validation.utils, card-states.utils, deck-hierarchy.utils, card-validation.utils, card-suspension.utils, tool-filter.utils)
     ├── primitives/essential/           # Core tools, prompts, resources
     └── primitives/gui/                 # GUI-specific tools (require user approval)
 ```
@@ -112,6 +113,8 @@ All tools/prompts/resources are `@McpController()` classes listed in each primit
 **Action helper pattern**: The former aggregate tools (`deckActions`, `tagActions`, `mediaActions`) were split into single-purpose tools (`list-decks.tool.ts`, `deck-stats.tool.ts`, `create-deck.tool.ts`, `change-deck.tool.ts`, `store-media-file.tool.ts`, `replace-tags.tool.ts`, …). Their directories now hold only `actions/*.action.ts` — pure functions taking `(params, ankiClient)` that the split tools import. The tool class stays thin: log, call the helper, wrap failures in `createErrorResponse`.
 
 **Read-only mode**: `AnkiConnectClient` enforces read-only mode by checking actions against a `WRITE_ACTIONS` set before sending requests. Throws `ReadOnlyModeError`. The set covers content, deck, tag, media and note-type writes, the manual rescheduling actions (`forgetCards`, `setDueDate`), `guiUndo`, and the Add/Edit dialogs (`guiAddCards`, `guiEditNote`). Still allowed: `answerCards` (rating during review), `suspend`/`unsuspend`, `sync`, and the GUI navigation actions. `createErrorResponse` replaces the caller's hint with a read-only hint for a `ReadOnlyModeError`, so tools need no special handling.
+
+**Disabled tools**: `DISABLED_TOOLS` is applied in `McpPrimitivesAnkiEssentialModule.forRoot()` and `McpPrimitivesAnkiGuiModule.forRoot()`, which drop matching tool classes from their `controllers` before Nest scans them, so a disabled tool is never registered (absent from `tools/list`; a call gets `-32602 Unknown tool`). When the entries disable every tool, mcp-nest neither advertises the `tools` capability nor binds the tools handlers, so `tools/list` and `tools/call` get `-32601 Method not found` instead. The matching rules live in `src/mcp/utils/tool-filter.utils.ts`; classes without `@Tool` metadata (prompts, resources) are always kept, and the exported `ESSENTIAL_MCP_TOOLS`/`GUI_MCP_TOOLS` stay complete. `DisabledToolsReporter` (`src/mcp/disabled-tools.reporter.ts`) logs the disabled tools and warns about entries that match nothing and about every tool being disabled, on `onApplicationBootstrap` so the output goes through the entry point's pino logger. It checks the entries against `ALL_MCP_CAPABILITY_CLASSES` in `app.module.ts` (injected as `MCP_CAPABILITY_CLASSES`), the unfiltered union of the primitives modules' arrays, so a new primitives module adds its array there.
 
 **Config system**: Two injection tokens:
 - `APP_CONFIG` — validated `AppConfig` object (Zod schema in `src/config/config.schema.ts`). Provided as `useValue` after parsing env + CLI overrides.
@@ -303,6 +306,7 @@ Key environment variables (all have defaults, see `src/config/config.schema.ts`)
 - `TUNNEL_AUTH_CLIENT_ID` — OAuth/OIDC client ID for tunnel auth
 - `LOG_LEVEL` — `debug|info|warn|error` (default: `info`)
 - `READ_ONLY` — `true|1` to block write operations (enforced in `AnkiConnectClient`)
+- `DISABLED_TOOLS` — comma-separated tool names or `prefix*` patterns (e.g. `gui*,sync`) left out of registration; default empty
 
 ### Media Security
 

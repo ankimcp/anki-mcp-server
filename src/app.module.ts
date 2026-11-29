@@ -1,4 +1,4 @@
-import { DynamicModule, Module } from "@nestjs/common";
+import { DynamicModule, Module, Provider } from "@nestjs/common";
 import { APP_GUARD } from "@nestjs/core";
 import { ConfigModule } from "@nestjs/config";
 import { MCP_STRATEGY, McpStrategy } from "@rekog/mcp-nest";
@@ -8,8 +8,16 @@ import type { McpHttpServer } from "./http/mcp-http.factory";
 import {
   McpPrimitivesAnkiEssentialModule,
   ANKI_CONFIG,
+  ESSENTIAL_MCP_TOOLS,
 } from "./mcp/primitives/essential";
-import { McpPrimitivesAnkiGuiModule } from "./mcp/primitives/gui";
+import {
+  GUI_MCP_TOOLS,
+  McpPrimitivesAnkiGuiModule,
+} from "./mcp/primitives/gui";
+import {
+  DisabledToolsReporter,
+  MCP_CAPABILITY_CLASSES,
+} from "./mcp/disabled-tools.reporter";
 import { AppConfigService } from "./app-config.service";
 import {
   configSchema,
@@ -19,6 +27,18 @@ import {
   loadValidatedConfig,
   CliOverrides,
 } from "@/config";
+
+/**
+ * Every capability class of the primitives modules imported below, before
+ * `DISABLED_TOOLS` filtering. `DisabledToolsReporter` checks the entries
+ * against it, so a new primitives module adds its array here.
+ */
+const ALL_MCP_CAPABILITY_CLASSES = [...ESSENTIAL_MCP_TOOLS, ...GUI_MCP_TOOLS];
+
+const disabledToolsReporterProviders: Provider[] = [
+  { provide: MCP_CAPABILITY_CLASSES, useValue: ALL_MCP_CAPABILITY_CLASSES },
+  DisabledToolsReporter,
+];
 
 /**
  * The capability classes themselves are registered as `controllers` by
@@ -60,6 +80,7 @@ export class AppModule {
             provide: APP_CONFIG,
             useValue: validatedConfig,
           },
+          disabledTools: validatedConfig.disabledTools,
         }),
 
         // Import GUI primitives with config
@@ -72,6 +93,7 @@ export class AppModule {
             provide: APP_CONFIG,
             useValue: validatedConfig,
           },
+          disabledTools: validatedConfig.disabledTools,
         }),
       ],
       providers: [
@@ -84,6 +106,7 @@ export class AppModule {
           useValue: mcp,
         },
         AppConfigService,
+        ...disabledToolsReporterProviders,
       ],
       exports: [APP_CONFIG, AppConfigService],
     };
@@ -123,6 +146,7 @@ export class AppModule {
             provide: APP_CONFIG,
             useValue: validatedConfig,
           },
+          disabledTools: validatedConfig.disabledTools,
         }),
 
         // Import GUI primitives with config
@@ -135,6 +159,7 @@ export class AppModule {
             provide: APP_CONFIG,
             useValue: validatedConfig,
           },
+          disabledTools: validatedConfig.disabledTools,
         }),
       ],
       // The MCP endpoint is a controller we own rather than a route the
@@ -151,6 +176,7 @@ export class AppModule {
           useValue: mcpHttp.strategy,
         },
         AppConfigService,
+        ...disabledToolsReporterProviders,
         // DNS-rebinding protection (HTTP transport only). Registered at module
         // level so the guards run for every request and can use DI for config.
         {
@@ -198,6 +224,7 @@ export class AppModule {
             provide: APP_CONFIG,
             useValue: validatedConfig,
           },
+          disabledTools: validatedConfig.disabledTools,
         }),
 
         // Import GUI primitives with config
@@ -210,6 +237,7 @@ export class AppModule {
             provide: APP_CONFIG,
             useValue: validatedConfig,
           },
+          disabledTools: validatedConfig.disabledTools,
         }),
       ],
       providers: [
@@ -223,6 +251,7 @@ export class AppModule {
           useValue: mcp,
         },
         AppConfigService,
+        ...disabledToolsReporterProviders,
       ],
       exports: [APP_CONFIG, AppConfigService],
     };

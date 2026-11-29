@@ -117,6 +117,9 @@ export const configSchema = z.object({
     }, z.boolean())
     .default(false),
 
+  // Tool names or `prefix*` patterns left out of registration
+  disabledTools: z.preprocess(parseCsvList, z.array(z.string())).default([]),
+
   // Logging
   logLevel: z.enum(["debug", "info", "warn", "error"]).default("info"),
 });
@@ -154,6 +157,7 @@ export function transformEnvToConfig(env: Record<string, any>): any {
       serverUrl: env.TUNNEL_SERVER_URL,
     },
     readOnly: env.READ_ONLY,
+    disabledTools: env.DISABLED_TOOLS,
     logLevel: env.LOG_LEVEL,
   };
 }
