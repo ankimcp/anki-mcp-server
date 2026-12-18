@@ -202,6 +202,20 @@ describe("performLogin", () => {
     expect(result).toEqual(saved);
   });
 
+  it("saves and prints a tier name other than free/paid as given", async () => {
+    deviceFlowService.pollForToken.mockResolvedValueOnce({
+      ...tokenResponse,
+      user: { ...tokenResponse.user, tier: "pro" },
+    });
+
+    await performLogin({ credentialsService, deviceFlowService, cli });
+
+    const saved = credentialsService.saveCredentials.mock
+      .calls[0][0] as TunnelCredentials;
+    expect(saved.user.tier).toBe("pro");
+    expect(cli.info).toHaveBeenCalledWith("Tier: pro");
+  });
+
   it("opens the browser via execFile with the URL passed as an argv element (no shell)", async () => {
     await performLogin({ credentialsService, deviceFlowService, cli });
 

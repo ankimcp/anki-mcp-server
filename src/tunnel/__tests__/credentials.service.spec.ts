@@ -450,7 +450,7 @@ describe("CredentialsService", () => {
       );
     });
 
-    it("should return null when credentials structure is invalid - invalid user.tier", async () => {
+    it("should return null when credentials structure is invalid - missing user.tier", async () => {
       const invalidCredentials = {
         access_token: "test-access-token",
         refresh_token: "test-refresh-token",
@@ -458,7 +458,7 @@ describe("CredentialsService", () => {
         user: {
           id: "user-123",
           email: "test@example.com",
-          tier: "invalid-tier", // must be "free" or "paid"
+          // missing tier
         },
       };
 
@@ -474,9 +474,71 @@ describe("CredentialsService", () => {
         expect.stringContaining("Corrupted credentials file"),
       );
       expect(mockLoggerWarn).toHaveBeenCalledWith(
-        "  - Invalid tier value: expected 'free' or 'paid', got 'invalid-tier'",
+        "  - Missing field: user.tier",
       );
     });
+
+    it("should return null when credentials structure is invalid - non-string user.tier", async () => {
+      const invalidCredentials = {
+        access_token: "test-access-token",
+        refresh_token: "test-refresh-token",
+        expires_at: new Date().toISOString(),
+        user: {
+          id: "user-123",
+          email: "test@example.com",
+          tier: 1,
+        },
+      };
+
+      (fs.access as jest.Mock).mockResolvedValue(undefined);
+      (fs.readFile as jest.Mock).mockResolvedValue(
+        JSON.stringify(invalidCredentials),
+      );
+
+      const result = await service.loadCredentials();
+
+      expect(result).toBeNull();
+      expect(mockLoggerWarn).toHaveBeenCalledWith(
+        expect.stringContaining("Corrupted credentials file"),
+      );
+      expect(mockLoggerWarn).toHaveBeenCalledWith(
+        "  - Invalid type for user.tier: expected string, got number",
+      );
+    });
+
+    it.each([
+      ["empty", ""],
+      ["whitespace-only", "  "],
+    ])(
+      "should return null when credentials structure is invalid - %s user.tier",
+      async (_label, tier) => {
+        const invalidCredentials = {
+          access_token: "test-access-token",
+          refresh_token: "test-refresh-token",
+          expires_at: new Date().toISOString(),
+          user: {
+            id: "user-123",
+            email: "test@example.com",
+            tier,
+          },
+        };
+
+        (fs.access as jest.Mock).mockResolvedValue(undefined);
+        (fs.readFile as jest.Mock).mockResolvedValue(
+          JSON.stringify(invalidCredentials),
+        );
+
+        const result = await service.loadCredentials();
+
+        expect(result).toBeNull();
+        expect(mockLoggerWarn).toHaveBeenCalledWith(
+          expect.stringContaining("Corrupted credentials file"),
+        );
+        expect(mockLoggerWarn).toHaveBeenCalledWith(
+          "  - Invalid value for user.tier: expected a non-empty string",
+        );
+      },
+    );
 
     it("should return null when credentials structure is invalid - null user", async () => {
       const invalidCredentials = {
@@ -515,6 +577,44 @@ describe("CredentialsService", () => {
 
       expect(result).toEqual(credentials);
       expect(result?.user.tier).toBe("paid");
+    });
+
+    it("should accept valid credentials with tier 'pro'", async () => {
+      const credentials = createTestCredentials({
+        user: {
+          id: "user-123",
+          email: "pro@example.com",
+          tier: "pro",
+        },
+      });
+
+      (fs.access as jest.Mock).mockResolvedValue(undefined);
+      (fs.readFile as jest.Mock).mockResolvedValue(JSON.stringify(credentials));
+
+      const result = await service.loadCredentials();
+
+      expect(result).toEqual(credentials);
+      expect(result?.user.tier).toBe("pro");
+      expect(mockLoggerWarn).not.toHaveBeenCalled();
+    });
+
+    it("should accept valid credentials with a tier name it does not know", async () => {
+      const credentials = createTestCredentials({
+        user: {
+          id: "user-123",
+          email: "team@example.com",
+          tier: "team-enterprise",
+        },
+      });
+
+      (fs.access as jest.Mock).mockResolvedValue(undefined);
+      (fs.readFile as jest.Mock).mockResolvedValue(JSON.stringify(credentials));
+
+      const result = await service.loadCredentials();
+
+      expect(result).toEqual(credentials);
+      expect(result?.user.tier).toBe("team-enterprise");
+      expect(mockLoggerWarn).not.toHaveBeenCalled();
     });
 
     it("should return null when file is not readable", async () => {
