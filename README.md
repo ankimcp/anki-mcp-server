@@ -459,7 +459,7 @@ Or in MCP client configuration:
 
 ### Disabling Tools (all modes)
 
-`DISABLED_TOOLS` removes tools from the server entirely. A disabled tool does not appear in the tool list, and calling it fails with an unknown-tool error. If the entries disable every tool, the server offers no tools at all, so listing or calling tools fails with a method-not-found error instead. Prompts and resources are not affected.
+`DISABLED_TOOLS` removes tools from the server entirely. A disabled tool does not appear in the tool list, and calling it fails with an unknown-tool error. If the entries disable every tool, the tool list is empty and every call fails with the same unknown-tool error. Prompts and resources are not affected.
 
 The MCPB bundle (Claude Desktop extension) has no setting for it, so it applies to npm/CLI installs, which are configured through environment variables.
 
