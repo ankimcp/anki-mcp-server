@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.28.1] - 2026-12
 
 - **Tunnel: saved credentials are no longer rejected for an account tier other than `free` or `paid`.** The tunnel service now reports `pro` (and may add other tier names); login saved it, but on the next start the credentials file was reported as corrupted (`Invalid tier value: expected 'free' or 'paid', got 'pro'`) and a new login was forced, every time. The tier is only displayed, so any non-empty string is now accepted and kept as given; a missing, non-string or empty tier still marks the file as corrupted.
 - **Tunnel login no longer passes the sign-in URL through `cmd.exe` on Windows.** The browser was opened with `cmd /c start`, and Node does not quote an argument without spaces, so `cmd.exe` read characters such as `&`, `|` and `^` in a URL from the auth server as command syntax rather than as part of the URL. Windows now opens the URL with `rundll32 url.dll,FileProtocolHandler`, called by its full path under `%SystemRoot%\System32`, with no shell involved. On every platform the URL is opened only if it parses as an `http:` or `https:` URL whose host is a plain DNS name (letters, digits, `.`, `-`, `_`; internationalized names in their `xn--` form) or a bracketed IPv6 address, and the normalized URL is what gets opened. Anything else (`file:`, `smb:`, custom protocol handlers, values starting with `-`, hosts containing quotes or `&`) opens no browser; login prints a warning, the URL to visit is printed as before, and login continues.
