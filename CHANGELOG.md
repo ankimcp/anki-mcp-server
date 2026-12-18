@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- **Tunnel login no longer passes the sign-in URL through `cmd.exe` on Windows.** The browser was opened with `cmd /c start`, and Node does not quote an argument without spaces, so `cmd.exe` read characters such as `&`, `|` and `^` in a URL from the auth server as command syntax rather than as part of the URL. Windows now opens the URL with `rundll32 url.dll,FileProtocolHandler`, called by its full path under `%SystemRoot%\System32`, with no shell involved. On every platform the URL is opened only if it parses as an `http:` or `https:` URL whose host is a plain DNS name (letters, digits, `.`, `-`, `_`; internationalized names in their `xn--` form) or a bracketed IPv6 address, and the normalized URL is what gets opened. Anything else (`file:`, `smb:`, custom protocol handlers, values starting with `-`, hosts containing quotes or `&`) opens no browser; login prints a warning, the URL to visit is printed as before, and login continues.
+
 ## [0.28.0] - 2026-11
 
 - **New `DISABLED_TOOLS` setting.** A comma-separated list of tool names or prefixes ending in `*` (e.g. `DISABLED_TOOLS="gui*,sync,deleteNotes"`); matching tools are not registered, so they are missing from the tool list and a call to one fails as an unknown tool. When the entries disable every tool (e.g. `*`), the server advertises no tools capability, so `tools/list` and `tools/call` fail with "Method not found" instead; a startup warning says so. Names are case-sensitive, and a `*` anywhere but the end is a plain character. `gui*` covers the 11 GUI tools, for setups without a visible Anki window. Prompts and resources are never removed. An entry that matches no tool logs a startup warning and the server starts anyway; the disabled tools are listed in the startup log. Applies in STDIO, HTTP and tunnel mode; unset, every tool is registered as before. The server instructions now say the `gui*` tools apply when enabled. Idea from #75 by yesvus.

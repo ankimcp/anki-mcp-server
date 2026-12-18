@@ -25,13 +25,45 @@ export interface PerformLoginDeps {
 }
 
 /**
+ * Lowercase ASCII DNS name (IDNs arrive as punycode; `_` for Docker-style
+ * service names) or bracketed IPv6 literal — the hostname forms {@link URL}
+ * serializes for an ordinary host.
+ */
+const BROWSER_HOSTNAME = /^(?:[a-z0-9._-]+|\[[0-9a-f:.]+\])$/;
+
+/**
+ * Return the normalized href of an http(s) URL with an ordinary hostname, or
+ * `null` for anything else (unparseable, another scheme, or a hostname with
+ * characters such as `"` or `&` that {@link URL} leaves in the host).
+ *
+ * A passing href never contains a space, tab or double quote: the hostname
+ * check covers the host, and {@link URL} percent-encodes them everywhere else.
+ * That keeps libuv from quoting the argument on Windows.
+ */
+function toBrowserUrl(raw: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    return null;
+  }
+  if (!BROWSER_HOSTNAME.test(url.hostname)) {
+    return null;
+  }
+  return url.href;
+}
+
+/**
  * Open URL in default browser using platform-specific commands.
  *
- * Uses {@link execFile} (argv array, no shell) so shell metacharacters in the
- * URL — `$()`, backticks, quotes — cannot be interpreted by a shell. On
- * Windows, `cmd /c start` requires an empty title argument before the URL,
- * otherwise the first quoted arg is consumed as the console window title and
- * the URL never opens.
+ * Uses {@link execFile} (argv array, no shell). On Windows the URL goes to
+ * `rundll32 url.dll,FileProtocolHandler` rather than `cmd /c start`: cmd.exe
+ * would parse `&`, `|` and `^` in the URL's query as command syntax. rundll32
+ * is called by absolute path so a `rundll32.exe` in the working directory is
+ * not picked up. Callers pass only hrefs from {@link toBrowserUrl}.
  *
  * Gracefully degrades on failure (non-critical UX enhancement) — the URL is
  * always printed regardless.
@@ -43,9 +75,10 @@ async function openBrowser(url: string): Promise<void> {
         await execFileAsync("open", [url]);
         break;
       case "win32":
-        // Empty "" is `start`'s title placeholder — without it, the URL is
-        // consumed as the new console window title and never opens.
-        await execFileAsync("cmd", ["/c", "start", "", url]);
+        await execFileAsync(
+          `${process.env.SystemRoot || "C:\\Windows"}\\System32\\rundll32.exe`,
+          ["url.dll,FileProtocolHandler", url],
+        );
         break;
       default:
         await execFileAsync("xdg-open", [url]);
@@ -135,9 +168,17 @@ export async function performLogin(
   cli.blank();
 
   // Step 3: Try to open browser (non-blocking, graceful degradation)
-  const urlToOpen =
-    deviceCode.verification_uri_complete || deviceCode.verification_uri;
-  await openBrowser(urlToOpen);
+  const urlToOpen = toBrowserUrl(
+    deviceCode.verification_uri_complete || deviceCode.verification_uri,
+  );
+  if (urlToOpen) {
+    await openBrowser(urlToOpen);
+  } else {
+    // The rejected URL is not echoed: it came from the auth server unchecked.
+    cli.warn(
+      "Not opening a browser: the auth server's sign-in URL is not a plain http(s) URL.",
+    );
+  }
 
   // Step 4: Poll for token with spinner
   const stopSpinner = startSpinner("Waiting for authentication...");

@@ -266,4 +266,196 @@ describe("performLogin", () => {
     ).rejects.toBeInstanceOf(DeviceFlowError);
     expect(exitSpy).not.toHaveBeenCalled();
   });
+
+  describe("browser opening", () => {
+    const originalPlatform = process.platform;
+    const originalSystemRoot = process.env.SystemRoot;
+
+    function setPlatform(platform: NodeJS.Platform): void {
+      Object.defineProperty(process, "platform", {
+        value: platform,
+        configurable: true,
+      });
+    }
+
+    function loginWithUrl(url: string): Promise<TunnelCredentials> {
+      deviceFlowService.requestDeviceCode.mockResolvedValueOnce({
+        ...deviceCode,
+        verification_uri_complete: url,
+      });
+      return performLogin({ credentialsService, deviceFlowService, cli });
+    }
+
+    afterEach(() => {
+      setPlatform(originalPlatform);
+      if (originalSystemRoot === undefined) {
+        delete process.env.SystemRoot;
+      } else {
+        process.env.SystemRoot = originalSystemRoot;
+      }
+    });
+
+    it("opens via rundll32 by absolute path on win32, never cmd, with the URL as one argv element", async () => {
+      setPlatform("win32");
+      process.env.SystemRoot = "D:\\Win";
+      const url = "https://auth.example.com/device?code=A&b=1";
+
+      await loginWithUrl(url);
+
+      expect(mockExecFile).toHaveBeenCalledTimes(1);
+      const [file, args] = mockExecFile.mock.calls[0];
+      expect(file).toBe("D:\\Win\\System32\\rundll32.exe");
+      expect(args).toEqual(["url.dll,FileProtocolHandler", url]);
+      expect(mockExecFile.mock.calls.some(([f]) => /cmd/i.test(f))).toBe(false);
+    });
+
+    it("falls back to C:\\Windows when SystemRoot is unset", async () => {
+      setPlatform("win32");
+      delete process.env.SystemRoot;
+
+      await loginWithUrl("https://auth.example.com/device");
+
+      expect(mockExecFile.mock.calls[0][0]).toBe(
+        "C:\\Windows\\System32\\rundll32.exe",
+      );
+    });
+
+    it.each([
+      ["darwin", "open"],
+      ["win32", "C:\\Windows\\System32\\rundll32.exe"],
+      ["linux", "xdg-open"],
+    ] as const)(
+      "passes an https URL with & | ^ in the query as a single argument on %s",
+      async (platform, opener) => {
+        setPlatform(platform);
+        delete process.env.SystemRoot;
+        const url = "https://auth.example.com/device?a=1&calc.exe|b^c";
+
+        await loginWithUrl(url);
+
+        expect(mockExecFile).toHaveBeenCalledTimes(1);
+        const [file, args] = mockExecFile.mock.calls[0];
+        expect(file).toBe(opener);
+        expect(args[args.length - 1]).toBe(url);
+        expect(args.filter((a) => a.includes("calc.exe"))).toHaveLength(1);
+      },
+    );
+
+    it.each([
+      ["an http", "http://auth.example.com/device"],
+      ["an https", "https://auth.example.com/device?code=X"],
+      ["a punycode-host", "https://xn--mnchen-3ya.de/device"],
+      ["an IPv6-literal", "http://[::1]:8080/device"],
+      ["a localhost", "http://localhost:3000/device"],
+      ["an IPv4-literal", "http://127.0.0.1:8080/device"],
+      ["an underscore-host", "http://auth_server:3000/device"],
+    ])("opens %s URL", async (_label, url) => {
+      setPlatform("linux");
+
+      await loginWithUrl(url);
+
+      expect(mockExecFile).toHaveBeenCalledWith(
+        "xdg-open",
+        [url],
+        expect.any(Function),
+      );
+      expect(cli.warn).not.toHaveBeenCalled();
+    });
+
+    it("passes the normalized href, not the raw string", async () => {
+      setPlatform("linux");
+
+      await loginWithUrl('HTTPS://München.de/a b?x="y"');
+
+      expect(mockExecFile.mock.calls[0][1]).toEqual([
+        "https://xn--mnchen-3ya.de/a%20b?x=%22y%22",
+      ]);
+    });
+
+    it("percent-encodes a quote or space in userinfo", async () => {
+      setPlatform("win32");
+      delete process.env.SystemRoot;
+
+      await loginWithUrl('https://a"b c@auth.example.com/');
+
+      expect(mockExecFile.mock.calls[0][1]).toEqual([
+        "url.dll,FileProtocolHandler",
+        "https://a%22b%20c@auth.example.com/",
+      ]);
+    });
+
+    it.each([
+      ["file:", "file:///C:/Windows/System32/calc.exe"],
+      ["smb:", "smb://attacker.example/share"],
+      ["javascript:", "javascript:alert(1)"],
+      ["a custom scheme", "ms-settings:privacy"],
+      ["a leading dash", "-a"],
+      ["a leading dash before a URL", "--help https://auth.example.com"],
+      ["garbage", "not a url"],
+      ["a double quote in the host", 'https://evil"x.example/'],
+      ["a fullwidth quote in the host", "https://evil\uFF02x.example/"],
+      ["& in the host", "https://evil&calc.exe/"],
+    ])(
+      "rejects %s without spawning, warns without echoing it, and still completes login",
+      async (_label, url) => {
+        setPlatform("win32");
+
+        await expect(loginWithUrl(url)).resolves.toBeDefined();
+
+        expect(mockExecFile).not.toHaveBeenCalled();
+        expect(cli.warn).toHaveBeenCalledTimes(1);
+        expect(cli.warn.mock.calls[0][0]).not.toContain(url);
+        expect(credentialsService.saveCredentials).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it("opens verification_uri when verification_uri_complete is absent", async () => {
+      setPlatform("linux");
+      deviceFlowService.requestDeviceCode.mockResolvedValueOnce({
+        ...deviceCode,
+        verification_uri_complete: undefined,
+      });
+
+      await performLogin({ credentialsService, deviceFlowService, cli });
+
+      expect(mockExecFile).toHaveBeenCalledWith(
+        "xdg-open",
+        [deviceCode.verification_uri],
+        expect.any(Function),
+      );
+    });
+
+    it("does not fall back to verification_uri when verification_uri_complete is rejected", async () => {
+      setPlatform("linux");
+
+      await loginWithUrl("file:///etc/passwd");
+
+      expect(mockExecFile).not.toHaveBeenCalled();
+      expect(cli.warn).toHaveBeenCalledTimes(1);
+    });
+
+    it("rejects an empty URL without spawning", async () => {
+      setPlatform("linux");
+      deviceFlowService.requestDeviceCode.mockResolvedValueOnce({
+        ...deviceCode,
+        verification_uri: "",
+        verification_uri_complete: "",
+      });
+
+      await performLogin({ credentialsService, deviceFlowService, cli });
+
+      expect(mockExecFile).not.toHaveBeenCalled();
+      expect(cli.warn).toHaveBeenCalledTimes(1);
+    });
+
+    it("still prints the verification URL when the browser is not opened", async () => {
+      setPlatform("linux");
+
+      await loginWithUrl("file:///etc/passwd");
+
+      expect(cli.info).toHaveBeenCalledWith(
+        `If browser doesn't open, visit: ${deviceCode.verification_uri}`,
+      );
+    });
+  });
 });
