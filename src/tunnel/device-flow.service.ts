@@ -1,6 +1,7 @@
 import { Injectable, Logger } from "@nestjs/common";
 import ky, { HTTPError, KyInstance, TimeoutError } from "ky";
 import { AppConfigService } from "@/app-config.service";
+import type { TunnelTier } from "./credentials.service";
 
 /**
  * Device code response from Keycloak
@@ -26,7 +27,7 @@ export interface TokenResponse {
   user: {
     id: string;
     email: string;
-    tier: "free" | "paid";
+    tier: TunnelTier;
   };
 }
 

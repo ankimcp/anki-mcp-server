@@ -8,7 +8,7 @@ import { DisabledToolsReporter } from "../disabled-tools.reporter";
 const ALL_TOOLS = [...ESSENTIAL_MCP_TOOLS, ...GUI_MCP_TOOLS];
 
 const ALL_DISABLED_WARNING =
-  "DISABLED_TOOLS disables every tool: the server advertises no tools capability, so tools/list and tools/call fail with -32601 Method not found.";
+  "DISABLED_TOOLS disables every tool: tools/list returns an empty list and tools/call fails with -32602 Unknown tool.";
 
 function report(disabledTools: string[]) {
   const reporter = new DisabledToolsReporter(

@@ -5,6 +5,13 @@ import { constants } from "fs";
 import { Logger } from "@nestjs/common";
 
 /**
+ * Account tier as reported by the tunnel service. The service owns the set of
+ * tier names: the known ones are listed here, and any other non-empty string
+ * is accepted and kept as-is. The client only displays it.
+ */
+export type TunnelTier = "free" | "paid" | "pro" | (string & {});
+
+/**
  * Tunnel credentials structure stored in ~/.ankimcp/credentials.json
  *
  * User data is enriched by the tunnel service with tier information.
@@ -16,7 +23,7 @@ export interface TunnelCredentials {
   user: {
     id: string;
     email: string;
-    tier: "free" | "paid";
+    tier: TunnelTier;
   };
 }
 
@@ -273,10 +280,12 @@ export class CredentialsService {
       // Validate user.tier
       if (!("tier" in user)) {
         errors.push("Missing field: user.tier");
-      } else if (user.tier !== "free" && user.tier !== "paid") {
+      } else if (typeof user.tier !== "string") {
         errors.push(
-          `Invalid tier value: expected 'free' or 'paid', got '${String(user.tier)}'`,
+          `Invalid type for user.tier: expected string, got ${typeof user.tier}`,
         );
+      } else if (user.tier.trim() === "") {
+        errors.push("Invalid value for user.tier: expected a non-empty string");
       }
     }
 

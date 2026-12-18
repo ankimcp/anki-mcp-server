@@ -51,7 +51,7 @@ export class DisabledToolsReporter implements OnApplicationBootstrap {
     ).length;
     if (toolCount > 0 && disabled.length === toolCount) {
       this.logger.warn(
-        "DISABLED_TOOLS disables every tool: the server advertises no tools capability, so tools/list and tools/call fail with -32601 Method not found.",
+        "DISABLED_TOOLS disables every tool: tools/list returns an empty list and tools/call fails with -32602 Unknown tool.",
       );
     }
 
